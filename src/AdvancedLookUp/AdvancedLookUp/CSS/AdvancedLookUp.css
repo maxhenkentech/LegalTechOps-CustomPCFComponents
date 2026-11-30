@@ -103,6 +103,16 @@
   gap: 8px;
 }
 
+/* "Fetching records..." first row while a search is outstanding (disabled option, never selectable). */
+.lops-alu-loading-row {
+  color: #605e5c;
+  gap: 10px;
+  padding: 2px 0;
+}
+.lops-alu-loading-row .lops-alu-option-text {
+  color: #605e5c;
+}
+
 /* Reinforces topMatchOptionStyles (LookUpStyles.ts) directly on the row content - see the comment
    in onRenderOption for why this exists alongside the Fluent-level option.styles override.
    Deliberately flush (no margin/padding offset): an earlier version tried to extend this rectangle

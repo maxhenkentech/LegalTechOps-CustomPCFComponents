@@ -78,6 +78,7 @@ export class AdvancedLookUp implements ComponentFramework.ReactControl<IInputs, 
       isDisabled: this.isReadOnly(context),
       webAPI: context.webAPI,
       navigation: context.navigation,
+      hostEntityName: (context.mode as unknown as { contextInfo?: { entityTypeName?: string } }).contextInfo?.entityTypeName,
       isTestMode: this.isTestMode(),
       onSelect: this.onSelect,
     }));

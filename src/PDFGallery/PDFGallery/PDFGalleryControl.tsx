@@ -614,7 +614,7 @@ export const PDFGalleryControl = ({
   if (!isTestMode && dataset.loading) {
     return (
       <div className="pdfgallery-root pdfgallery-centered">
-        <Spinner label="Loading documents…" />
+        <Spinner label="Fetching records…" />
       </div>
     );
   }

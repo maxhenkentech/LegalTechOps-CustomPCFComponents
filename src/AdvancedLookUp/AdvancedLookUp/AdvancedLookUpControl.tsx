@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ComboBox, IComboBox, IComboBoxOption } from "@fluentui/react/lib/ComboBox";
 import { Icon } from "@fluentui/react/lib/Icon";
+import { Spinner, SpinnerSize } from "@fluentui/react/lib/Spinner";
 import { getIcon } from "@fluentui/react/lib/Styling";
 import { TooltipHost } from "@fluentui/react/lib/Tooltip";
 import { DirectionalHint } from "@fluentui/react/lib/Callout";
@@ -262,6 +263,8 @@ export interface IAdvancedLookUpProps {
   isDisabled: boolean;
   webAPI: ComponentFramework.WebApi;
   navigation: ComponentFramework.Navigation;
+  // Table of the form record (context.mode.contextInfo.entityTypeName); lets the control find the Quick Create form.
+  hostEntityName?: string;
   isTestMode: boolean;
   onSelect: (value: ComponentFramework.LookupValue | undefined) => void;
 }
@@ -556,6 +559,25 @@ function loadFormXml(webAPI: ComponentFramework.WebApi, formId: string): Promise
   return pending;
 }
 
+// Quick Create has no form selector (Xrm.Page.ui.formSelector is missing, or points at the form
+// behind the dialog), so the current form id cannot be read. The table's active main and Quick
+// Create forms are searched for the one that holds this field's control instead (issue #8: the
+// field's "Filter by related rows" was ignored in Quick Create). Schema only, cached like the form XML.
+const tableFormsCache = new Map<string, { at: number; pending: Promise<{ type: number; formxml: string }[]> }>();
+function loadTableForms(webAPI: ComponentFramework.WebApi, entityName: string): Promise<{ type: number; formxml: string }[]> {
+  const hit = tableFormsCache.get(entityName);
+  if (hit && Date.now() - hit.at < METADATA_TTL_MS) return hit.pending;
+  const pending = webAPI
+    .retrieveMultipleRecords("systemform", `?$select=formxml,type&$filter=objecttypecode eq '${entityName.replace(/'/g, "''")}' and (type eq 7 or type eq 2) and formactivationstate eq 1`)
+    .then((r) => r.entities.map((e) => ({ type: e.type as number, formxml: (e.formxml as string) || "" })));
+  tableFormsCache.set(entityName, { at: Date.now(), pending });
+  pending.catch(() => tableFormsCache.delete(entityName));
+  return pending;
+}
+
+const LOADING_OPTION_KEY = "__lops_loading__";
+const LOADING_TEXT = "Fetching records...";
+
 const stripBraces = (id: string) => id.replace(/[{}]/g, "").toLowerCase();
 
 // What the field's form configuration says: its default view and its "related records filtering"
@@ -570,7 +592,8 @@ async function resolveFieldConfig(
   webAPI: ComponentFramework.WebApi,
   lookupProperty: ComponentFramework.PropertyTypes.LookupProperty,
   fieldLogicalName: string | undefined,
-  controlId: string | undefined
+  controlId: string | undefined,
+  hostEntityName?: string
 ): Promise<IFieldFilterConfig> {
   const cfg: IFieldFilterConfig = {};
   const direct = typeof lookupProperty.getViewId === "function" ? lookupProperty.getViewId() : undefined;
@@ -580,8 +603,29 @@ async function resolveFieldConfig(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const xrm = (window as any).Xrm;
     const formId: string | undefined = xrm?.Page?.ui?.formSelector?.getCurrentItem?.()?.getId?.();
-    if (formId && fieldLogicalName) {
-      const formXml = await loadFormXml(webAPI, stripBraces(formId));
+    if (fieldLogicalName) {
+      // Candidate forms in order: the current form (when the platform reports one), then - for
+      // Quick Create, which reports none or the form behind the dialog - the table's Quick Create
+      // and main forms. The first one that holds this field's control is used.
+      const formXmls: string[] = [];
+      if (formId) {
+        const x = await loadFormXml(webAPI, stripBraces(formId));
+        if (x) formXmls.push(x);
+      }
+      const holdsField = (x: string) => {
+        const d = new DOMParser().parseFromString(x, "text/xml");
+        return Array.from(d.getElementsByTagName("control")).some(
+          (c) => c.getAttribute("datafieldname") === fieldLogicalName && (!controlId || c.getAttribute("id") === controlId)
+        );
+      };
+      if (!formXmls.some(holdsField)) {
+        const entityName: string | undefined = xrm?.Page?.data?.entity?.getEntityName?.() || hostEntityName;
+        if (entityName) {
+          const forms = await loadTableForms(webAPI, entityName);
+          formXmls.push(...[...forms].sort((a, b) => (a.type === 7 ? 0 : 1) - (b.type === 7 ? 0 : 1)).map((f) => f.formxml).filter(Boolean));
+        }
+      }
+      const formXml = formXmls.find(holdsField) ?? formXmls.find((x) => new DOMParser().parseFromString(x, "text/xml").querySelector(`control[datafieldname="${fieldLogicalName}"]`));
       if (formXml) {
         const doc = new DOMParser().parseFromString(formXml, "text/xml");
         const controls = Array.from(doc.getElementsByTagName("control")).filter((c) => c.getAttribute("datafieldname") === fieldLogicalName);
@@ -960,12 +1004,19 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
     isDisabled,
     webAPI,
     navigation,
+    hostEntityName,
     isTestMode,
     onSelect,
   } = props;
 
   const debounceRef = React.useRef<number | undefined>(undefined);
   const searchRequestIdRef = React.useRef(0);
+  // "Fetching records..." row (user request): shown as the first row of the list for as long as a
+  // search is outstanding, including the wait for the metadata a search needs. Without it an open
+  // list with nothing to show renders no callout at all (Fluent 8.29.0), so a slow first search
+  // looked like a broken field. pendingQueryRef = a query that arrived before the metadata did.
+  const [isSearching, setIsSearching] = React.useState(false);
+  const pendingQueryRef = React.useRef<string | undefined>(undefined);
   const fieldConfigPromiseRef = React.useRef<Promise<IFieldFilterConfig> | undefined>(undefined);
   // The dependent field's value the last search used: when it has changed by the time the menu
   // opens again, the cached default list is stale and is searched again (handleMenuOpen).
@@ -1485,9 +1536,13 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
   const runSearch = React.useCallback(
     (text: string) => {
       const requestId = ++searchRequestIdRef.current;
-      hasSearchedOnceRef.current = true;
 
       if (isTestMode) {
+        hasSearchedOnceRef.current = true;
+        // Harness only: ?slow delays the answer so the "Fetching records..." row can be seen.
+        const slowMs = new URLSearchParams(window.location.search).has("slow") ? 2000 : 0;
+        const applyTestResults = () => {
+        if (searchRequestIdRef.current !== requestId) return;
         const results = filterTestModeRecords(text, showInactiveRecords, resultLimit, sortColumnLogicalName);
         const iconTestCandidates = resolveTestModeIconCandidates(iconColumnName, iconFixedName);
         const newOptions: IComboBoxOption[] = results.map((r) => ({ key: `${text}::${r.id}`, text: resolveTestModeLabel(r, labelColumnNames) }));
@@ -1508,10 +1563,30 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
         setOptions(newOptions);
         setRecordDataById((prev) => ({ ...prev, ...newRecordData }));
         if (Object.keys(urls).length > 0) setThumbnailUrls((prev) => ({ ...prev, ...urls }));
+        setIsSearching(false);
+        };
+        if (slowMs > 0) {
+          setIsSearching(true);
+          window.setTimeout(applyTestResults, slowMs);
+        } else {
+          applyTestResults();
+        }
         return;
       }
 
-      if (!targetEntityLogicalName || !entityMeta) return;
+      // The metadata a search needs is not here yet (first open right after the form loaded).
+      // Remember the query instead of dropping it, and keep "Fetching records..." up; the effect
+      // below runs it once the metadata arrives. Before this, hasSearchedOnceRef was already set
+      // here, so the default list was never loaded on that first open and the list stayed blank
+      // until the user typed (reported: the list appears only after a while).
+      if (!targetEntityLogicalName || !entityMeta) {
+        pendingQueryRef.current = text;
+        setIsSearching(true);
+        return;
+      }
+      pendingQueryRef.current = undefined;
+      hasSearchedOnceRef.current = true;
+      setIsSearching(true);
 
       (async () => {
         try {
@@ -1578,7 +1653,8 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
                 webAPI,
                 lookupValueProperty,
                 (lookupValueProperty.attributes as { LogicalName?: string } | undefined)?.LogicalName,
-                rootRef.current?.closest("[data-control-name]")?.getAttribute("data-control-name") || undefined
+                rootRef.current?.closest("[data-control-name]")?.getAttribute("data-control-name") || undefined,
+                hostEntityName
               );
               fieldConfigPromiseRef.current.catch(() => { fieldConfigPromiseRef.current = undefined; });
             }
@@ -1653,6 +1729,7 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
           setOptions(newOptions);
           setRecordDataById((prev) => ({ ...prev, ...newRecordData }));
           if (Object.keys(newThumbnailUrls).length > 0) setThumbnailUrls((prev) => ({ ...prev, ...newThumbnailUrls }));
+          setIsSearching(false);
 
           if (needsAsyncIconResolution) {
             response.entities.forEach((record) => {
@@ -1673,6 +1750,7 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
         } catch (err) {
           console.error("AdvancedLookUp: search failed", err);
           if (searchRequestIdRef.current === requestId) {
+            setIsSearching(false);
             setOptions([]);
             // See searchDiagnostic's own comment - without this, a genuinely failed query (e.g. a
             // misconfigured column somewhere the config validator doesn't yet catch) looked
@@ -1805,11 +1883,17 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
   // Note this relies on autoComplete="off": with autoComplete="on" the ComboBox resolves a
   // prefix match to a pending index on every keystroke, and an index always takes precedence
   // over `value` in _notifyPendingValueChanged - so `value` would never arrive.
+  const isComposingRef = React.useRef(false);
   const handlePendingValueChanged = React.useCallback(
     (_option?: IComboBoxOption, _index?: number, value?: string) => {
       if (isDisabled) return;
       if (value === undefined) return;
       setSearchText(value);
+      // IME composition (Chinese/Japanese/Korean): the input holds the unconverted phonetic text
+      // (e.g. pinyin "xiang'gang"), which matches nothing - searching it empties the list, and
+      // Fluent then closes the callout in the middle of the composition (issue #9). The search
+      // runs once, on compositionend, with the converted text (see the effect below).
+      if (isComposingRef.current) return;
       // A fresh query means a fresh result list, so the top match is pre-highlighted again even
       // if the user had arrow-keyed away from it against the previous one.
       setUserNavigated(false);
@@ -1837,6 +1921,12 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
 
   const handleMenuDismissed = React.useCallback(() => {
     menuOpenRef.current = false;
+    // A query still waiting for metadata is dropped with the closed list; the next open asks again.
+    if (pendingQueryRef.current !== undefined) {
+      pendingQueryRef.current = undefined;
+      hasSearchedOnceRef.current = false;
+      setIsSearching(false);
+    }
   }, []);
 
   // A plain click into the field doesn't open the panel on its own either (only the caret button
@@ -2102,8 +2192,9 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
   // icon-readiness signature into `data` alongside the top-match flag makes that second render
   // actually stick.
   const displayOptions = React.useMemo(
-    () =>
-      options.map((o, i) => {
+    () => [
+      ...(isSearching ? [{ key: LOADING_OPTION_KEY, text: LOADING_TEXT, disabled: true, data: "loading" } as IComboBoxOption] : []),
+      ...options.map((o, i) => {
         const keyStr = String(o.key);
         const sep = keyStr.lastIndexOf("::");
         const id = sep !== -1 ? keyStr.slice(sep + 2) : keyStr;
@@ -2121,11 +2212,48 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
           data: `${isTop ? TOP_MATCH_MARKER : ""}|${iconSignature}|${isCurrent ? "current" : ""}`,
         };
       }),
-    [options, topMatchActive, recordDataById, thumbnailUrls, hoverColor, listSelectedColor, selectedId]
+    ],
+    [options, isSearching, topMatchActive, recordDataById, thumbnailUrls, hoverColor, listSelectedColor, selectedId]
   );
+
+  // A query that arrived before the metadata did (see runSearch) runs as soon as runSearch can.
+  React.useEffect(() => {
+    if (pendingQueryRef.current !== undefined && menuOpenRef.current) runSearch(pendingQueryRef.current);
+  }, [runSearch]);
+
+  // IME composition tracking (issue #9). Native capture listeners on the document, not React's
+  // onComposition* props: this control's synthetic blur never fired on a real form (v1.10.2), so
+  // synthetic events are not trusted here. On compositionend the converted text is searched once.
+  const runSearchRef = React.useRef(runSearch);
+  runSearchRef.current = runSearch;
+  React.useEffect(() => {
+    const inside = (t: EventTarget | null) => !!rootRef.current && t instanceof Node && rootRef.current.contains(t);
+    const onStart = (e: Event) => {
+      if (inside(e.target)) isComposingRef.current = true;
+    };
+    const onEnd = (e: Event) => {
+      if (!inside(e.target)) return;
+      isComposingRef.current = false;
+      const value = (e.target as HTMLInputElement).value ?? "";
+      if (isDisabled) return;
+      setSearchText(value);
+      setUserNavigated(false);
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+      debounceRef.current = window.setTimeout(() => runSearchRef.current(value), isTestMode ? 0 : 300);
+    };
+    document.addEventListener("compositionstart", onStart, true);
+    document.addEventListener("compositionend", onEnd, true);
+    return () => {
+      document.removeEventListener("compositionstart", onStart, true);
+      document.removeEventListener("compositionend", onEnd, true);
+    };
+  }, [isDisabled, isTestMode]);
 
   const handleKeyDownCapture = React.useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
+      // Keys pressed while an IME composition is open belong to the IME (Enter accepts the
+      // phonetic text or a candidate, arrows move through candidates), never to the list.
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End" || e.key === "Escape") {
         setUserNavigated(true);
         return;
@@ -2161,6 +2289,14 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
   const onRenderOption = React.useCallback(
     (option?: IComboBoxOption): JSX.Element | null => {
       if (!option) return null;
+      if (option.key === LOADING_OPTION_KEY) {
+        return (
+          <div className="lops-alu-option-row lops-alu-loading-row" role="status" aria-live="polite">
+            <Spinner size={SpinnerSize.xSmall} />
+            <span className="lops-alu-option-text">{LOADING_TEXT}</span>
+          </div>
+        );
+      }
       const keyStr = String(option.key);
       const separatorIndex = keyStr.lastIndexOf('::');
       const id = separatorIndex !== -1 ? keyStr.slice(separatorIndex + 2) : keyStr;

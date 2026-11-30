@@ -22,6 +22,16 @@
   color: #605e5c;
 }
 
+.rv-status-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+span.rv-status-loading {
+  display: inline-flex;
+}
+
 .rv-status-error {
   color: #a4262c;
 }

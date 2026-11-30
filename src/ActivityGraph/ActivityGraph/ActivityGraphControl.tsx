@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Icon } from "@fluentui/react/lib/Icon";
+import { Spinner, SpinnerSize } from "@fluentui/react/lib/Spinner";
 import { Tooltip } from "@fluentui/react/lib/Tooltip";
 import { Callout, DirectionalHint } from "@fluentui/react/lib/Callout";
 import { Aggregation, IBlock, ICell, ILocaleNames, MAX_AUTO_YEARS, buildLayout, bucketKey, levelFor, toUserTime } from "./Calendar";
@@ -679,7 +680,7 @@ export const ActivityGraphControl: React.FC<IActivityGraphProps> = (props) => {
 	};
 
 	const summaryRange = layout.rolling ? "in the last year" : layout.firstYear === layout.lastYear ? `in ${layout.lastYear}` : `in ${layout.firstYear} – ${layout.lastYear}`;
-	const summary = loading ? "Loading activity…" : `${countPhrase(total, source)}${result?.truncated ? "+" : ""} ${summaryRange}`;
+	const summary = loading ? "Fetching records…" : `${countPhrase(total, source)}${result?.truncated ? "+" : ""} ${summaryRange}`;
 	const hoveredCell = hover ? cellById.get(hover.id) : undefined;
 	const selectedCell = selectedId ? cellById.get(selectedId) : undefined;
 	const selectedTarget = selectedId ? cellRefs.current.get(selectedId) : undefined;
@@ -727,6 +728,7 @@ export const ActivityGraphControl: React.FC<IActivityGraphProps> = (props) => {
 			)}
 			{props.showSummary && entityId && (
 				<div className="lops-ag-summary" aria-live="polite">
+					{loading && <Spinner size={SpinnerSize.xSmall} />}
 					{summary}
 				</div>
 			)}

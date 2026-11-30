@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Icon } from "@fluentui/react/lib/Icon";
+import { Spinner, SpinnerSize } from "@fluentui/react/lib/Spinner";
 import { Callout } from "@fluentui/react/lib/Callout";
 import {
   TEST_MODE_CHOICE_COLORS,
@@ -1827,7 +1828,7 @@ function TreeRow({ node, depth, continuationFlags, isLast, ctx }: ITreeRowProps)
         <div className="rv-quickview-row">
           <ContinuationRail flags={passThroughFlags} colWidth={ctx.colWidth} />
           <div className="rv-quickview-panel">
-            {(!quickViewEntry || quickViewEntry.status === "loading") && <span className="rv-quickview-status">Loading...</span>}
+            {(!quickViewEntry || quickViewEntry.status === "loading") && <span className="rv-quickview-status rv-status-loading" role="status"><Spinner size={SpinnerSize.xSmall} /><span>Fetching record...</span></span>}
             {quickViewEntry?.status === "error" && <span className="rv-quickview-status rv-quickview-error">{quickViewEntry.error}</span>}
             {quickViewEntry?.status === "ready" && (
               <QuickViewPanelFields
@@ -2590,7 +2591,12 @@ export const RelationshipViewControl = (props: IRelationshipViewProps): React.Re
   }, []);
 
   if (loading) {
-    return <div className="rv-container rv-status">Loading relationship tree...</div>;
+    return (
+      <div className="rv-container rv-status rv-status-loading" role="status" aria-live="polite">
+        <Spinner size={SpinnerSize.small} />
+        <span>Fetching records...</span>
+      </div>
+    );
   }
 
   if (designTimePreview) {

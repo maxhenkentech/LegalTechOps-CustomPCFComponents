@@ -18,6 +18,9 @@
 
 .lops-ag-loading .lops-ag-summary {
 	color: #605e5c;
+	display: flex;
+	align-items: center;
+	gap: 8px;
 }
 
 .lops-ag-scroll {

@@ -1,6 +1,7 @@
 /** @jsx React.createElement */
 import * as React from "react";
 import { Icon } from "@fluentui/react/lib/Icon";
+import { Spinner, SpinnerSize } from "@fluentui/react/lib/Spinner";
 import { getIcon } from "@fluentui/react/lib/Styling";
 import { TooltipHost } from "@fluentui/react/lib/Tooltip";
 import { Callout, DirectionalHint } from "@fluentui/react/lib/Callout";
@@ -675,26 +676,44 @@ export const AdvancedMultiLookUpControl = (props: IProps): React.ReactElement =>
   const [activeId, setActiveId] = React.useState<string | null>(null);
   const [fieldWidth, setFieldWidth] = React.useState<number | undefined>();
   const searchRequestRef = React.useRef(0);
+  // A search asked for before the metadata arrived (first open right after the form loaded) is
+  // remembered and run by the effect below, instead of being dropped (AdvancedLookUp 1.13.4).
+  const searchWaitingForMetadataRef = React.useRef(false);
   const debounceRef = React.useRef<number | undefined>();
 
   const runSearch = React.useCallback(
     (text: string) => {
-      if (!metadata) return;
+      if (!metadata) {
+        searchWaitingForMetadataRef.current = true;
+        return;
+      }
+      searchWaitingForMetadataRef.current = false;
       const requestId = ++searchRequestRef.current;
       const term = text.trim();
 
       if (isTestMode) {
-        const textSearch = [...labelColumns, ...searchColumns];
-        const records = searchTestRecords(term, textSearch, config.showInactiveRecords, config.sortColumnName, config.resultLimit);
-        const next: Record<string, IRecordData> = {};
-        records.forEach((r) => {
-          const { id, data } = toRecordData(r, metadata, true);
-          next[id] = data;
-        });
-        setRecordData((prev) => ({ ...prev, ...next }));
-        setResults(records.map((r) => String(r[TEST_MODE_PRIMARY_ID])));
-        setIsSearching(false);
-        setSearchError(undefined);
+        // Harness only: ?slow delays the answer so the "Fetching records..." row can be seen.
+        const slowMs = new URLSearchParams(window.location.search).has("slow") ? 2000 : 0;
+        const applyTestResults = () => {
+          if (searchRequestRef.current !== requestId) return;
+          const textSearch = [...labelColumns, ...searchColumns];
+          const records = searchTestRecords(term, textSearch, config.showInactiveRecords, config.sortColumnName, config.resultLimit);
+          const next: Record<string, IRecordData> = {};
+          records.forEach((r) => {
+            const { id, data } = toRecordData(r, metadata, true);
+            next[id] = data;
+          });
+          setRecordData((prev) => ({ ...prev, ...next }));
+          setResults(records.map((r) => String(r[TEST_MODE_PRIMARY_ID])));
+          setIsSearching(false);
+          setSearchError(undefined);
+        };
+        if (slowMs > 0) {
+          setIsSearching(true);
+          window.setTimeout(applyTestResults, slowMs);
+        } else {
+          applyTestResults();
+        }
         return;
       }
 
@@ -833,12 +852,18 @@ export const AdvancedMultiLookUpControl = (props: IProps): React.ReactElement =>
     setIsOpen(false);
     window.clearTimeout(debounceRef.current);
     searchRequestRef.current++;
+    searchWaitingForMetadataRef.current = false;
     setResults([]);
     setIsSearching(false);
     setSearchText("");
   };
   const closeRef = React.useRef(close);
   closeRef.current = close;
+
+  // Runs the search that was asked for before the metadata was ready, once it is (see runSearch).
+  React.useEffect(() => {
+    if (isOpen && metadata && searchWaitingForMetadataRef.current) runSearch(searchText);
+  }, [isOpen, metadata, runSearch, searchText]);
 
   // Second, independent close trigger next to the Callout's own onDismiss. On a real form React's
   // synthetic blur never reached AdvancedLookUp (v1.10.2, confirmed from a console trace), so this
@@ -866,13 +891,16 @@ export const AdvancedMultiLookUpControl = (props: IProps): React.ReactElement =>
     }
   }, [canWrite, isOpen]);
 
-  const onSearchChange = (value: string) => {
+  // IME composition (issue #9, found in AdvancedLookUp): the unconverted phonetic text matches
+  // nothing and empties the list mid-composition, so the search waits for compositionend.
+  const onSearchChange = (value: string, composing = false) => {
     if (!canWrite) return;
     setSearchText(value);
     if (!isOpen) {
       if (fieldRef.current) setFieldWidth(fieldRef.current.getBoundingClientRect().width);
       setIsOpen(true);
     }
+    if (composing) return;
     window.clearTimeout(debounceRef.current);
     debounceRef.current = window.setTimeout(() => runSearch(value), isTestMode ? 0 : SEARCH_DEBOUNCE_MS);
   };
@@ -909,6 +937,7 @@ export const AdvancedMultiLookUpControl = (props: IProps): React.ReactElement =>
   // No Backspace-removes-the-last-value here (AdvancedMultiChoice has it): a removal is an
   // immediate server write, too easy to trigger by accident in an empty search box.
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return; // the IME owns Enter/arrows while composing
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
@@ -1190,7 +1219,8 @@ export const AdvancedMultiLookUpControl = (props: IProps): React.ReactElement =>
               autoComplete="off"
               value={searchText}
               placeholder={config.placeholderText}
-              onChange={(e) => onSearchChange(e.target.value)}
+              onChange={(e) => onSearchChange(e.target.value, (e.nativeEvent as InputEvent).isComposing)}
+              onCompositionEnd={(e) => onSearchChange(e.currentTarget.value)}
               onKeyDown={onKeyDown}
               onFocus={() => setIsFocused(true)}
               onBlur={() => setIsFocused(false)}
@@ -1220,8 +1250,15 @@ export const AdvancedMultiLookUpControl = (props: IProps): React.ReactElement =>
         >
           {/* Inline font: the list renders in a Layer under <body>, outside .lops-aml-root. */}
           <div role="listbox" aria-multiselectable="true" className="lops-aml-list" style={{ fontFamily }}>
+            {/* "Fetching records..." first row while a search (or the metadata it needs) is outstanding. */}
+            {(isSearching || !metadata) && (
+              <div className="lops-aml-loading-row" role="status" aria-live="polite">
+                <Spinner size={SpinnerSize.xSmall} />
+                <span>Fetching records...</span>
+              </div>
+            )}
             {results.length === 0 ? (
-              <div className="lops-aml-no-results">{isSearching || !metadata ? "Searching..." : term ? "No matching records" : "No records found"}</div>
+              !isSearching && !!metadata && <div className="lops-aml-no-results">{term ? "No matching records" : "No records found"}</div>
             ) : (
               results.map(renderListItem)
             )}

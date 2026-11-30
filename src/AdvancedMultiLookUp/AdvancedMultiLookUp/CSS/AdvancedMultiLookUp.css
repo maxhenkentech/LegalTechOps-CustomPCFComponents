@@ -213,6 +213,15 @@
   font-size: 11px;
 }
 
+.lops-aml-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  color: #605e5c;
+  font-size: 14px;
+}
+
 .lops-aml-no-results {
   padding: 8px 12px;
   color: #a19f9d;

@@ -2,7 +2,33 @@
 
 # Changelog
 
-## Version 10.1.3.0 (Current)
+## Version 10.1.6.0 (Current)
+Advanced LookUp now works on Quick Create forms and with input method editors (Chinese, Japanese, Korean), and the lookups and record-loading controls show a "Fetching records..." spinner while they load.
+
+#### 🔍 Advanced LookUp Component
+- **FIX**: On a **Quick Create** form the field's default view and *Filter by related rows* were ignored and every record was shown. The control now finds the filters on the table's Quick Create form when the platform does not report the current form (GitHub issue #8)
+- **FIX**: Searching with an **input method editor** (Chinese, Japanese, Korean) gave wrong or empty results: the unconverted phonetic text (for example pinyin) was searched, which matched nothing and closed the list in the middle of typing, and Enter picked a record instead of accepting the IME text. The search now waits until the text is converted, and Enter and the arrow keys are left to the IME (GitHub issue #9)
+- **NEW**: While records are being fetched, the first row of the list reads **Fetching records...** with a spinner, so a slow search no longer looks like a broken field
+- **FIX**: Opening the list very soon after the form loaded could leave it blank until you typed something. The search is now remembered and run as soon as the field is ready
+
+#### 🔗 Advanced Multi LookUp Component
+- **FIX**: Same input method editor fix as Advanced LookUp: no search while composing, one search when the text is converted, Enter no longer adds a record mid-composition
+- **NEW**: Same **Fetching records...** row with a spinner while the list loads
+- **FIX**: Same fix for a list opened before the field was ready
+
+#### 🔖 Advanced Multi Choice Component
+- **FIX**: Enter, the arrow keys and Backspace are ignored while an IME composition is open, so Enter no longer toggles an option or Backspace removes a value mid-composition
+
+#### 🌳 Relationship View Component
+- **NEW**: While the relationship tree is loading, and while a record's quick view is loading, a spinner with "Fetching records..." / "Fetching record..." is shown instead of plain text
+
+#### 📊 Activity Graph Component
+- **NEW**: While the history is loading, the summary line shows a spinner with "Fetching records..."
+
+#### 📄 PDF Gallery Component
+- **NEW**: The document list shows "Fetching records..." with its spinner while it loads
+
+## Version 10.1.3.0 (Previous)
 Markdown Help Text accepts text-area columns, and a fix for alert callouts whose text starts with formatting.
 
 #### 📝 Markdown Help Text Component

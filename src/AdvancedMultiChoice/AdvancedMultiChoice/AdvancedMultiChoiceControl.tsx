@@ -589,6 +589,7 @@ export const AdvancedMultiChoiceControl = ({ options: rawOptions, selectedValues
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return; // the IME owns Enter/arrows/Backspace while composing (issue #9)
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();

@@ -462,7 +462,21 @@ If you encounter any issues or have suggestions for improvements, please open an
 
 Full version history lives in [CHANGELOG.md](CHANGELOG.md).
 
-### Version 10.1.3.0 (Current)
+### Version 10.1.6.0 (Current)
+Advanced LookUp works on Quick Create forms and with input method editors (Chinese, Japanese, Korean), and the record-loading controls show a "Fetching records..." spinner while they load.
+
+#### 🔍 Advanced LookUp
+- **FIX**: Default view and *Filter by related rows* are now applied on Quick Create forms.
+- **FIX**: Typing with an IME no longer searches the unconverted text, closes the list, or lets Enter pick a record.
+- **NEW**: "Fetching records..." with a spinner while the list loads; no more blank list when opened before the field is ready.
+
+#### 🔗 Advanced Multi LookUp, 🔖 Advanced Multi Choice, 🌳 Relationship View, 📊 Activity Graph, 📄 PDF Gallery
+- **FIX**: IME typing works in Advanced Multi LookUp and Advanced Multi Choice.
+- **NEW**: Spinner with "Fetching records..." while data loads (Advanced Multi LookUp, Relationship View, Activity Graph, PDF Gallery).
+
+See [CHANGELOG.md](CHANGELOG.md) for full details.
+
+### Version 10.1.3.0 (Previous)
 Markdown Help Text accepts text-area columns, and a fix for alert callouts whose text starts with formatting.
 
 #### 📝 Markdown Help Text
