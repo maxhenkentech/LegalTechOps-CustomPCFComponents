@@ -113,6 +113,12 @@
   color: #605e5c;
 }
 
+.lops-alu-empty-row {
+  color: #a19f9d;
+  font-style: italic;
+  padding: 2px 0;
+}
+
 /* Reinforces topMatchOptionStyles (LookUpStyles.ts) directly on the row content - see the comment
    in onRenderOption for why this exists alongside the Fluent-level option.styles override.
    Deliberately flush (no margin/padding offset): an earlier version tried to extend this rectangle

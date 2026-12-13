@@ -2,7 +2,14 @@
 
 # Changelog
 
-## Version 10.1.6.0 (Current)
+## Version 10.1.7.0 (Current)
+Advanced LookUp: typing with a Chinese, Japanese or Korean input method now works (the 10.1.6.0 fix was not enough), and a search with no results says so.
+
+#### 🔍 Advanced LookUp Component
+- **FIX**: With an input method editor, the letters being composed came out scrambled and could not be converted (for example pinyin for 香港), and afterwards even English typing put the cursor in the wrong place (`ahk` became `hka`). The box now keeps your text and cursor while you type (GitHub issue #9)
+- **NEW**: A search that finds nothing shows **No matching records** (or **No records found**) in the list, instead of a thin shadow under the field that looked broken
+
+## Version 10.1.6.0 (Previous)
 Advanced LookUp now works on Quick Create forms and with input method editors (Chinese, Japanese, Korean), and the lookups and record-loading controls show a "Fetching records..." spinner while they load.
 
 #### 🔍 Advanced LookUp Component

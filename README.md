@@ -462,7 +462,16 @@ If you encounter any issues or have suggestions for improvements, please open an
 
 Full version history lives in [CHANGELOG.md](CHANGELOG.md).
 
-### Version 10.1.6.0 (Current)
+### Version 10.1.7.0 (Current)
+Advanced LookUp: typing with a Chinese, Japanese or Korean input method now works, and a search with no results says so.
+
+#### 🔍 Advanced LookUp
+- **FIX**: Composed text is no longer scrambled, and the cursor stays where you are typing.
+- **NEW**: "No matching records" / "No records found" row for an empty result.
+
+See [CHANGELOG.md](CHANGELOG.md) for full details.
+
+### Version 10.1.6.0 (Previous)
 Advanced LookUp works on Quick Create forms and with input method editors (Chinese, Japanese, Korean), and the record-loading controls show a "Fetching records..." spinner while they load.
 
 #### 🔍 Advanced LookUp

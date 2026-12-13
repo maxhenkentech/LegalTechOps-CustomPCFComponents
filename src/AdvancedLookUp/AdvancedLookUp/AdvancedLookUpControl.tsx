@@ -577,6 +577,7 @@ function loadTableForms(webAPI: ComponentFramework.WebApi, entityName: string): 
 
 const LOADING_OPTION_KEY = "__lops_loading__";
 const LOADING_TEXT = "Fetching records...";
+const EMPTY_OPTION_KEY = "__lops_empty__";
 
 const stripBraces = (id: string) => id.replace(/[{}]/g, "").toLowerCase();
 
@@ -1950,6 +1951,13 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
   const commitOption = React.useCallback(
     (option: IComboBoxOption) => {
       if (isDisabled) return;
+      if (option.key === EMPTY_OPTION_KEY) {
+        return (
+          <div className="lops-alu-option-row lops-alu-empty-row" role="status" aria-live="polite">
+            {option.text}
+          </div>
+        );
+      }
       const keyStr = String(option.key);
       const separatorIndex = keyStr.lastIndexOf('::');
       const id = separatorIndex !== -1 ? keyStr.slice(separatorIndex + 2) : keyStr;
@@ -2191,9 +2199,15 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
   // else (hovering a row) forced a re-render via isSelected/isChecked. Encoding an
   // icon-readiness signature into `data` alongside the top-match flag makes that second render
   // actually stick.
+  // A finished search with nothing to show gets a row saying so. Fluent 8.29.0 draws no list for an
+  // empty options array, only a thin shadow under the field, which looked broken.
+  const showEmptyRow = !isSearching && options.length === 0 && hasSearchedOnceRef.current;
+  const emptyText = searchDiagnostic ? "Search failed" : searchText.trim() ? "No matching records" : "No records found";
+
   const displayOptions = React.useMemo(
     () => [
       ...(isSearching ? [{ key: LOADING_OPTION_KEY, text: LOADING_TEXT, disabled: true, data: "loading" } as IComboBoxOption] : []),
+      ...(showEmptyRow ? [{ key: EMPTY_OPTION_KEY, text: emptyText, disabled: true, data: "empty" } as IComboBoxOption] : []),
       ...options.map((o, i) => {
         const keyStr = String(o.key);
         const sep = keyStr.lastIndexOf("::");
@@ -2213,7 +2227,7 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
         };
       }),
     ],
-    [options, isSearching, topMatchActive, recordDataById, thumbnailUrls, hoverColor, listSelectedColor, selectedId]
+    [options, isSearching, showEmptyRow, emptyText, topMatchActive, recordDataById, thumbnailUrls, hoverColor, listSelectedColor, selectedId]
   );
 
   // A query that arrived before the metadata did (see runSearch) runs as soon as runSearch can.
@@ -2248,6 +2262,26 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
       document.removeEventListener("compositionend", onEnd, true);
     };
   }, [isDisabled, isTestMode]);
+
+  // GitHub issue #9. The ComboBox's inner input (Fluent's Autofill) is re-derived from the
+  // ComboBox's state on every render, and on a keystroke that state is still one step behind: the
+  // input is first put back to the PREVIOUS text, then given the new one. Invisible when typing
+  // plain English into an untouched field, but it cancels an IME composition (pinyin letters pile
+  // up as "xxixia|naix"), and after a composition or a Backspace Autofill restores a saved cursor
+  // position of 0 ("ahk" comes out "hka"). So while the user is in the input it keeps the text the
+  // browser holds (not null: Autofill blanks itself on a left/right arrow and relies on this), and
+  // Autofill's own cursor handling (only needed for autoComplete, which is off) is switched off.
+  // When the input is not focused it shows the committed selection, as before.
+  const autofillProps = React.useMemo(
+    () => ({
+      preventValueSelection: true,
+      updateValueInWillReceiveProps: () => {
+        const input = rootRef.current?.querySelector("input");
+        return input && document.activeElement === input ? input.value : selectedName;
+      },
+    }),
+    [selectedName]
+  );
 
   const handleKeyDownCapture = React.useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -2455,6 +2489,8 @@ export const AdvancedLookUpControl: React.FC<IAdvancedLookUpProps> = (props) => 
       )}
       <ComboBox
         componentRef={comboBoxRef}
+        // Keeps the input's text and cursor under the browser's control while typing (issue #9).
+        autofill={autofillProps}
         // The committed selection only - never the in-progress query (see searchText's comment).
         text={selectedName}
         selectedKey={selectedId ?? null}
